@@ -21,7 +21,7 @@
           "date": "2026-12-06",
           "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
           "downloadURL": "https://github.com/QB-qiubiao/KernariumLite/releases/download/andarium-gps-1.2-21/Andarium-1.2-21.ipa",
-          "size": 1270465065,
+          "size": 1270465351,
           "minOSVersion": "26.0"
         }
       ]
