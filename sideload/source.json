@@ -17,6 +17,15 @@
       "versions": [
         {
           "version": "1.2",
+          "buildVersion": "22",
+          "date": "2026-12-06",
+          "localizedDescription": "Andarium built from KernariumLite. The virtual location is written as a WGS-84 coordinate in Settings, and the virtual camera serves a picture from the album, turned by 0, 90, 180 or 270 degrees.",
+          "downloadURL": "https://github.com/QB-qiubiao/KernariumLite/releases/download/andarium-gps-1.2-22/Andarium-1.2-22.ipa",
+          "size": 1270456565,
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "1.2",
           "buildVersion": "21",
           "date": "2026-12-06",
           "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
@@ -30,6 +39,17 @@
   "news": [],
   "kernariumUpdates": {
     "format": 1,
-    "apps": {}
+    "apps": {
+      "com.imxieyi.andarium": {
+        "versions": {
+          "21": {
+            "notesURL": "https://github.com/QB-qiubiao/KernariumLite/releases/tag/andarium-gps-1.2-21"
+          },
+          "22": {
+            "notesURL": "https://github.com/QB-qiubiao/KernariumLite/releases/tag/andarium-gps-1.2-22"
+          }
+        }
+      }
+    }
   }
 }
