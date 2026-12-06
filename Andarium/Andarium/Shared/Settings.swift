@@ -45,7 +45,7 @@ struct SessionSettingsSheet: View {
                     sideKeys
                     // The thermal session runs in a normal run; Recovery has no HAL.
                     if normalSession { PerformanceSection() }
-                    VirtualGpsCameraSection().id("virtualGpsCamera")
+                    VirtualGpsCameraSection()
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
                     if normalSession, model.capabilities.adbOverNetwork || model.capabilities.textMessages {
