@@ -24,7 +24,7 @@ include device/google/cuttlefish/vsoc_arm64_pgagnostic/BoardConfig.mk
 # Build.BOARD report. The device's own name replaces it. ro.board.platform and
 # ro.hardware keep their inherited values: init scripts and HAL modules are
 # selected by them.
-TARGET_BOOTLOADER_BOARD_NAME := andarium
+TARGET_BOOTLOADER_BOARD_NAME := iPhone18_3
 
 # The SoC identity (ro.soc.manufacturer, ro.soc.model) is a property file
 # because a model with a space cannot be a PRODUCT_VENDOR_PROPERTIES word. The

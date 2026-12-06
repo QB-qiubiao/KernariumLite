@@ -170,11 +170,14 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES_EXCLUDE += \
     device/google/cuttlefish/shared/bluetooth/excluded_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/bluetooth_excluded_hardware.xml
 
+# The guest answers as an iPhone 17 Pro. PRODUCT_NAME has to stay a legal C
+# identifier (build/make/core/product.mk), so it keeps a name of that shape
+# while the device, the brand, the maker and the model are the phone's.
 PRODUCT_NAME := lineage_andarium
-PRODUCT_DEVICE := andarium
-PRODUCT_BRAND := Andarium
-PRODUCT_MANUFACTURER := Kernarium
-PRODUCT_MODEL := Andarium Virtual Device
+PRODUCT_DEVICE := iPhone18,3
+PRODUCT_BRAND := Apple
+PRODUCT_MANUFACTURER := Apple
+PRODUCT_MODEL := iPhone 17 Pro
 
 # LineageOS makes its debug variant not debuggable (any non-empty value of this
 # variable counts as set) and always demands ADB authorization. The diagnostics

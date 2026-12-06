@@ -1408,11 +1408,11 @@ def init_actions(payload: str) -> dict[str, list[str]]:
 # product name and model, and so the prefix of its fingerprint. The product is Andarium's
 # virtual device, not a Cuttlefish or "Darwin" one; the host platform keeps the name darwin.
 PRODUCT_IDENTITY = {
-    "brand": "Andarium",
-    "manufacturer": "Kernarium",
-    "device": "andarium",
+    "brand": "Apple",
+    "manufacturer": "Apple",
+    "device": "iPhone18,3",
     "name": "lineage_andarium",
-    "model": "Andarium Virtual Device",
+    "model": "iPhone 17 Pro",
 }
 
 
@@ -1422,8 +1422,8 @@ PRODUCT_IDENTITY = {
 # space, the pair is the name the host gives the CPU (darwin/cpu/guest_identity.hpp), which a
 # tooling test requires. The ODM partition states it (overlay/config/odm.prop); the vendor
 # partition carries no SoC property, since the Cuttlefish values it would inherit are dropped.
-BOARD_NAME = "andarium"
-SOC_IDENTITY = {"ro.soc.manufacturer": "Kernarium", "ro.soc.model": "Virtual CPU"}
+BOARD_NAME = "iPhone18_3"
+SOC_IDENTITY = {"ro.soc.manufacturer": "Apple", "ro.soc.model": "A19 Pro"}
 # What CTS accepts (android.os.cts.BuildTest#testBuildConstants): each value is trimmed, matches
 # its pattern, and is not "unknown" (the test compares exactly; the check here ignores case).
 BOARD_PATTERN = re.compile(r"^[0-9A-Za-z._-]+$")

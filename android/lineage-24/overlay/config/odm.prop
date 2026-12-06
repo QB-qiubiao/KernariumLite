@@ -10,5 +10,5 @@
 # manufacturer of letters, digits and spaces, a model of those and . _ / + -,
 # neither "unknown" and neither padded. Android's CDD fixes them for the life
 # of the product.
-ro.soc.manufacturer=Kernarium
-ro.soc.model=Virtual CPU
+ro.soc.manufacturer=Apple
+ro.soc.model=A19 Pro
