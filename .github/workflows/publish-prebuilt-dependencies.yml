@@ -17,7 +17,8 @@ permissions:
   contents: write
 
 env:
-  PREBUILT_TAG: prebuilt-deps-${{ hashFiles('dependencies/**') }}
+  # `runner` and `hashFiles` do not exist in a workflow's own env -- only
+  # inside a job's steps -- so the tag is worked out by a step below.
   PREBUILT_ASSET: dependencies-ios-device-arm64.tar.gz
 
 jobs:
@@ -47,6 +48,16 @@ jobs:
         run: |
           brew install cmake ninja meson pkg-config autoconf automake libtool bison flex
           python3 -m pip install --break-system-packages mako packaging pyyaml
+
+      # The same expression build-andarium-ipa.yml runs: a content hash of the
+      # blobs under dependencies/, which is what the prefixes are built from.
+      - name: Work out the prebuilt tag
+        id: keys
+        run: |
+          set -euo pipefail
+          dependencies=$(git ls-files -s -- dependencies | shasum -a 256 | cut -c1-16)
+          echo "prebuilt_tag=prebuilt-deps-$dependencies" >> "$GITHUB_OUTPUT"
+          echo "prebuilt tag: prebuilt-deps-$dependencies"
 
       - name: Prepare and build iOS network dependencies
         run: |
@@ -83,12 +94,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          NOTES="The verified iOS device dependency prefixes, packed as they sit under .build/dependencies: ios-device-arm64/network and apple-gpu-vulkan-experiment/ios-device-arm64. build-andarium-ipa.yml downloads this asset and runs both verifiers instead of compiling them; the tag is the hash of dependencies/, so a build whose dependencies/ differs finds no release here and compiles them itself."
-          if gh release view "$PREBUILT_TAG" >/dev/null 2>&1; then
-            gh release upload "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" --clobber
+          TAG="${{ steps.keys.outputs.prebuilt_tag }}"
+          NOTES="The verified iOS device dependency prefixes, packed as they sit under .build/dependencies: ios-device-arm64/network and apple-gpu-vulkan-experiment/ios-device-arm64. build-andarium-ipa.yml downloads this asset and runs both verifiers instead of compiling them; the tag is a content hash of dependencies/, so a build whose dependencies/ differs finds no release here and compiles them itself."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ".build/dl/${PREBUILT_ASSET}" --clobber
           else
-            gh release create "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" \
+            gh release create "$TAG" ".build/dl/${PREBUILT_ASSET}" \
               --title "Prebuilt iOS dependency prefixes" \
               --notes "$NOTES"
           fi
-          echo "Published $PREBUILT_TAG"
+          echo "Published $TAG"
