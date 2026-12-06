@@ -161,7 +161,9 @@ final class VirtualLocationStore {
         onUpdate?()
     }
 
-    func currentFix() -> LocationFix {
+    /// The fix the chosen coordinate makes, or nil when the coordinate is not a
+    /// usable position: the reading-based initializer refuses one.
+    func currentFix() -> LocationFix? {
         LocationFix(
             LocationReading(
                 timestamp: Date(),

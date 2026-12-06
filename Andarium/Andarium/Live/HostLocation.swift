@@ -38,11 +38,15 @@ final class HostLocation: LocationUpdates {
             reader = nil
             mockTimer?.invalidate()
             activeMockStream = stream
-            stream.deliver(VirtualLocationStore.shared.currentFix())
+            if let fix = VirtualLocationStore.shared.currentFix() {
+                stream.deliver(fix)
+            }
             mockTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, VirtualLocationStore.shared.isEnabled, let s = self.activeMockStream else { return }
-                    s.deliver(VirtualLocationStore.shared.currentFix())
+                    if let fix = VirtualLocationStore.shared.currentFix() {
+                        s.deliver(fix)
+                    }
                 }
             }
             return
@@ -62,7 +66,9 @@ final class HostLocation: LocationUpdates {
 
     func pushMockUpdate() {
         guard VirtualLocationStore.shared.isEnabled, let activeMockStream else { return }
-        activeMockStream.deliver(VirtualLocationStore.shared.currentFix())
+        if let fix = VirtualLocationStore.shared.currentFix() {
+            activeMockStream.deliver(fix)
+        }
     }
 
     func stop() {
