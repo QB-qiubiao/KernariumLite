@@ -5,11 +5,26 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'sideload/source.json'
+
+permissions:
+  contents: write
+
+env:
+  # The accepted Android artifacts, taken from the upstream release that the
+  # repository's own descriptors select:
+  # kernel/mainline-6.18/artifacts/accepted-android-4k.env names the kernel
+  # bundle, android/lineage-24/metadata/accepted-release.env names the release
+  # and android/lineage-24/metadata/accepted-aot.env names its AOT artifact.
+  UPSTREAM_RELEASE: andarium-1.2
+  ANDROID_KERNEL_BUNDLE: android-6.18-arm64-4k-order3-fix-d1
+  ANDROID_RELEASE: lineage24-mainline6.18-4k-20261201-los24-r33
 
 jobs:
   build-ipa:
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
 
     steps:
       - name: Checkout repository
@@ -25,6 +40,28 @@ jobs:
           brew install cmake ninja meson pkg-config autoconf automake libtool bison flex
           python3 -m pip install --break-system-packages mako packaging pyyaml
 
+      - name: Download the accepted Android artifacts
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/imxieyi/Kernarium/releases/download/${UPSTREAM_RELEASE}"
+          mkdir -p .build/kernel/artifacts .build/dl/release .build/dl/aot
+          curl -fL --retry 3 --retry-delay 5 -o .build/dl/kernel.tar.gz \
+            "$BASE/${ANDROID_KERNEL_BUNDLE}.tar.gz"
+          tar -xzf .build/dl/kernel.tar.gz -C .build/kernel/artifacts
+          curl -fL --retry 3 --retry-delay 5 -o .build/dl/release.tar.gz \
+            "$BASE/${ANDROID_RELEASE}.tar.gz"
+          tar -xzf .build/dl/release.tar.gz -C .build/dl/release
+          curl -fL --retry 3 --retry-delay 5 -o .build/dl/aot.tar.gz \
+            "$BASE/${ANDROID_RELEASE}-aot.tar.gz"
+          tar -xzf .build/dl/aot.tar.gz -C .build/dl/aot
+
+      - name: Install the accepted Android release and its AOT artifact
+        run: |
+          set -euo pipefail
+          python3 android/lineage-24/tools/install-release.py \
+            --source "$PWD/.build/dl/release/${ANDROID_RELEASE}" \
+            --aot-artifact "$PWD/.build/dl/aot/${ANDROID_RELEASE}-aot"
+
       - name: Prepare and build iOS network dependencies
         run: |
           ./dependencies/prepare.sh --product ios-network
@@ -35,12 +72,34 @@ jobs:
           ./dependencies/prepare.sh --product apple-gpu-vulkan-experiment
           ./dependencies/build-apple-gpu.sh --platform ios
 
+      - name: Build the Android runtime
+        run: |
+          set -euo pipefail
+          cmake --preset kernarium-ios-device-android
+          cmake --build --preset kernarium-ios-device-android
+
       - name: Package iOS frameworks (Android runtime)
         run: |
           ./Kernarium/scripts/package-ios-frameworks.sh --sdk device --runtimes android
 
-      - name: Build unsigned Andarium IPA
+      - name: Stage the Android system image
         run: |
+          set -euo pipefail
+          AOT_DIR=""
+          for candidate in .build/android/aot/*/; do
+            if [ -d "$candidate" ]; then
+              AOT_DIR="$candidate"
+            fi
+          done
+          if [ -n "$AOT_DIR" ]; then
+            ./Andarium/scripts/stage-system-image.py --aot-artifact "$PWD/${AOT_DIR}"
+          else
+            ./Andarium/scripts/stage-system-image.py
+          fi
+
+      - name: Build the unsigned Andarium IPA
+        run: |
+          set -euo pipefail
           xcodebuild build \
             -project Andarium/Andarium.xcodeproj \
             -scheme Andarium \
@@ -58,8 +117,57 @@ jobs:
           cd .build/ipa
           zip -qry ../../Andarium-unsigned.ipa Payload
 
-      - name: Upload unsigned IPA artifact
+      - name: Upload the unsigned IPA as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Andarium-unsigned-ipa
           path: Andarium-unsigned.ipa
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 -o '"MARKETING_VERSION": "[^"]*"' Andarium/Andarium.xcodeproj/project.xcproj | cut -d'"' -f4)
+          BUILD=$(grep -m1 -o '"CURRENT_PROJECT_VERSION": "[^"]*"' Andarium/Andarium.xcodeproj/project.xcproj | cut -d'"' -f4)
+          TAG="andarium-gps-${VERSION}-${BUILD}"
+          ASSET="Andarium-${VERSION}-${BUILD}.ipa"
+          cp Andarium-unsigned.ipa "$ASSET"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "Andarium ${VERSION} (${BUILD})" \
+              --notes "Andarium built from this repository, with the virtual location and virtual camera features."
+          fi
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "APP_BUILD=${BUILD}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "RELEASE_ASSET=${ASSET}" >> "$GITHUB_ENV"
+
+      - name: Point the sideload source at the published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SIZE=$(wc -c < "$RELEASE_ASSET" | tr -d ' ')
+          DATE=$(date -u +%Y-%m-%d)
+          DOWNLOAD_URL="https://github.com/qb888888888/KernariumGPS/releases/download/${RELEASE_TAG}/${RELEASE_ASSET}"
+          jq --arg version "$APP_VERSION" --arg build "$APP_BUILD" --arg date "$DATE" \
+             --arg url "$DOWNLOAD_URL" --argjson size "$SIZE" \
+             '.apps[0].versions = ([{
+                "version": $version,
+                "buildVersion": $build,
+                "date": $date,
+                "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
+                "downloadURL": $url,
+                "size": $size,
+                "minOSVersion": "26.0"
+              }] + [.apps[0].versions[] | select(.buildVersion != $build)])' \
+             sideload/source.json > sideload/source.json.new
+          mv sideload/source.json.new sideload/source.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sideload/source.json
+          git commit -m "[skip ci] sideload: publish build ${APP_BUILD} of ${APP_VERSION}"
+          git push origin HEAD:main
