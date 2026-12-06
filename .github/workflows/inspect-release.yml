@@ -1,0 +1,149 @@
+name: Inspect the Android release layout
+
+# The accepted Android release is an EROFS disk inside a tar. This job only
+# looks at what it holds and what the read-only partitions' build.prop files
+# say, so that a change to the reported model can be planned against the real
+# files rather than against the makefiles that produced them.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_RELEASE: andarium-1.2
+  ANDROID_RELEASE: lineage24-mainline6.18-4k-20261201-los24-r33
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install erofs tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y erofs-utils android-sdk-libsparse-utils || true
+          which mkfs.erofs fsck.erofs || echo "erofs-utils not installed"
+
+      - name: Download the accepted Android release
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/imxieyi/Kernarium/releases/download/${UPSTREAM_RELEASE}"
+          mkdir -p dl
+          curl -fL --retry 3 --retry-delay 5 -o dl/release.tar.gz \
+            "$BASE/${ANDROID_RELEASE}.tar.gz"
+          ls -la dl/release.tar.gz
+
+      - name: List the archive
+        run: |
+          set -euo pipefail
+          tar -tzf dl/release.tar.gz | head -80
+          echo "--- file count ---"
+          tar -tzf dl/release.tar.gz | wc -l
+
+      - name: Extract the archive
+        run: |
+          set -euo pipefail
+          mkdir -p rel
+          tar -xzf dl/release.tar.gz -C rel
+          echo "--- top level ---"
+          ls -la rel
+          echo "--- everything under rel (depth 3) ---"
+          find rel -maxdepth 3 | head -60
+
+      - name: Describe the system disk
+        run: |
+          set -euo pipefail
+          DISK=$(find rel -name "system.img" | head -n 1)
+          echo "system disk: $DISK"
+          ls -la "$DISK"
+          echo "--- file type ---"
+          file "$DISK" || true
+          echo "--- first bytes (hexdump) ---"
+          xxd "$DISK" | head -8
+
+      - name: Read the partition layout
+        run: |
+          set -euo pipefail
+          LAYOUT=$(find rel -name "partition-layout.json" | head -n 1)
+          echo "layout: $LAYOUT"
+          if [ -n "$LAYOUT" ]; then
+            python3 -m json.tool "$LAYOUT" | head -120
+          fi
+
+      - name: Read the release manifest
+        run: |
+          set -euo pipefail
+          MANIFEST=$(find rel -name "release-manifest.json" | head -n 1)
+          echo "manifest: $MANIFEST"
+          if [ -n "$MANIFEST" ]; then
+            python3 -m json.tool "$MANIFEST" | head -150
+          fi
+
+      - name: List the GPT partitions of the disk
+        run: |
+          set -euo pipefail
+          DISK=$(find rel -name "system.img" | head -n 1)
+          echo "--- gpt entries ---"
+          sudo sfdisk -l "$DISK" 2>&1 | head -40 || true
+          echo "--- blkid ---"
+          sudo blkid "$DISK" 2>&1 || true
+
+      - name: Mount the read-only partitions and read their build.prop
+        run: |
+          set -euo pipefail
+          DISK=$(find rel -name "system.img" | head -n 1)
+          sudo mkdir -p /mnt/loop
+          # Attach the whole disk, then look for the partitions inside it.
+          LOOP=$(sudo losetup --find --show --partscan "$DISK")
+          echo "loop: $LOOP"
+          sudo lsblk "$LOOP" || true
+          echo "--- partitions found ---"
+          ls -la ${LOOP}p* 2>/dev/null || echo "no partition nodes"
+          for part in ${LOOP}p*; do
+            [ -e "$part" ] || continue
+            echo "=== $part ==="
+            sudo blkid "$part" 2>&1 || true
+          done
+
+      - name: Extract each EROFS partition and show the identity properties
+        run: |
+          set -euo pipefail
+          DISK=$(find rel -name "system.img" | head -n 1)
+          LOOP=$(sudo losetup --find --show --partscan "$DISK")
+          mkdir -p ex
+          for part in ${LOOP}p*; do
+            [ -e "$part" ] || continue
+            name=$(basename "$part")
+            type=$(sudo blkid -o value -s TYPE "$part" 2>/dev/null || echo unknown)
+            echo "=== $name ($type) ==="
+            if [ "$type" = "erofs" ]; then
+              sudo fsck.erofs --extract="ex/$name" "$part" 2>&1 | tail -5 || true
+            fi
+          done
+          echo "--- extracted trees ---"
+          sudo find ex -maxdepth 2 2>/dev/null | head -40 || true
+
+      - name: Show every identity property in every build.prop
+        run: |
+          set -euo pipefail
+          sudo chmod -R u+rwX ex 2>/dev/null || true
+          for f in $(find ex -name "build.prop" 2>/dev/null | sort); do
+            echo "########## $f ##########"
+            grep -E '^ro\.(product|build|soc|board|hardware)' "$f" 2>/dev/null | sort || true
+            echo
+          done
+
+      - name: Show the kernel command line
+        run: |
+          set -euo pipefail
+          CMD=$(find rel -name "kernel-command-line.txt" | head -n 1)
+          echo "cmdline: $CMD"
+          [ -n "$CMD" ] && cat "$CMD"
+
+      - name: Clean up the loop device
+        if: always()
+        run: |
+          sudo losetup -D || true
