@@ -19,9 +19,9 @@
           "version": "1.2",
           "buildVersion": "20",
           "date": "2026-12-06",
-          "localizedDescription": "New: virtual location, which sends a coordinate you choose on the Baidu map to the Android guest as a corrected WGS-84 fix, and a virtual camera, which serves a picture from the album to the guest camera as the viewfinder and the shot.\n\nBuilt from KernariumGPS, which runs the Kernarium runtime with these two features.",
+          "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
           "downloadURL": "https://github.com/qb888888888/KernariumGPS/releases/download/andarium-gps-1.2-20/Andarium-1.2-20.ipa",
-          "size": 1269242800,
+          "size": 1270471537,
           "minOSVersion": "26.0"
         }
       ]
