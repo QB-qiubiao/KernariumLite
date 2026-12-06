@@ -14,7 +14,17 @@
       "subtitle": "Android on iPhone and iPad",
       "localizedDescription": "Andarium runs the Android system on iPhone and iPad. It is built on the Kernarium runtime, which runs a real Linux kernel natively and emulates only the code of the apps, with graphics drawn through Metal.\n\nIt needs iOS 26 or later. With a free Apple ID, Android gets less memory. JIT is optional and experimental.",
       "iconURL": "https://raw.githubusercontent.com/QB-qiubiao/KernariumLite/main/sideload/andarium.png",
-      "versions": []
+      "versions": [
+        {
+          "version": "1.2",
+          "buildVersion": "21",
+          "date": "2026-12-06",
+          "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
+          "downloadURL": "https://github.com/QB-qiubiao/KernariumLite/releases/download/andarium-gps-1.2-21/Andarium-1.2-21.ipa",
+          "size": 1270465065,
+          "minOSVersion": "26.0"
+        }
+      ]
     }
   ],
   "news": [],
