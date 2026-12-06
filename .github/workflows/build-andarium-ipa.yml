@@ -12,6 +12,11 @@ permissions:
   contents: write
 
 env:
+  # What the two caches are keyed on. The dependency and runtime caches hold
+  # what the build makes from sources that rarely change, so a run that only
+  # touches Andarium's Swift never rebuilds them.
+  DEPENDENCY_KEY: v1-${{ runner.os }}-xcode27
+  RUNTIME_KEY: v1-${{ runner.os }}-xcode27-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'kernel/**', 'darwin/**', 'GuestHost/**', 'dependencies/**', 'scripts/**') }}
   # The accepted Android artifacts, taken from the upstream release that the
   # repository's own descriptors select:
   # kernel/mainline-6.18/artifacts/accepted-android-4k.env names the kernel
@@ -52,6 +57,33 @@ jobs:
           brew install cmake ninja meson pkg-config autoconf automake libtool bison flex
           python3 -m pip install --break-system-packages mako packaging pyyaml
 
+      # The Apple GPU dependencies are the longest step of the build (about six
+      # and a half minutes) and none of it depends on Andarium's own sources.
+      # They are kept between runs and only rebuilt when the key is new.
+      - name: Restore the dependency cache
+        id: dependency-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/dependencies
+            .build/dependency-cache
+            .build/dependency-build
+            .build/gpu-tools-venv
+          key: ${{ env.DEPENDENCY_KEY }}-${{ hashFiles('dependencies/**') }}
+          restore-keys: |
+            ${{ env.DEPENDENCY_KEY }}-
+
+      # The Android runtime is 339 targets, about three and a half minutes. It
+      # is rebuilt when anything it is made from changes, and not otherwise.
+      # No restore-keys: a partial match would bring back an object tree built
+      # from other sources, and the next cmake --build would not notice.
+      - name: Restore the Android runtime cache
+        id: runtime-cache
+        uses: actions/cache@v4
+        with:
+          path: .build/kernarium-runtime-ios-device-android-4k
+          key: ${{ env.RUNTIME_KEY }}
+
       - name: Download the accepted Android artifacts
         run: |
           set -euo pipefail
@@ -75,16 +107,19 @@ jobs:
             --aot-artifact "$PWD/.build/dl/aot/${ANDROID_RELEASE}-aot"
 
       - name: Prepare and build iOS network dependencies
+        if: steps.dependency-cache.outputs.cache-hit != 'true'
         run: |
           ./dependencies/prepare.sh --product ios-network
           ./dependencies/build-ios-network.sh --platform ios
 
       - name: Prepare and build Apple GPU dependencies (iOS)
+        if: steps.dependency-cache.outputs.cache-hit != 'true'
         run: |
           ./dependencies/prepare.sh --product apple-gpu-vulkan-experiment
           ./dependencies/build-apple-gpu.sh --platform ios
 
       - name: Build the Android runtime
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cmake --preset kernarium-ios-device-android
