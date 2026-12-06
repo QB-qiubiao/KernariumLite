@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Publish the prebuilt dependency prefixes
+
+# The Apple GPU and iOS network prefixes take about six and a half minutes of
+# C++ to build and none of it depends on Andarium's own sources. This workflow
+# builds them once and publishes them as a release asset; build-andarium-ipa.yml
+# then downloads and verifies them instead of compiling them again.
+#
+# Run it by hand whenever anything under dependencies/ changes: the release tag
+# is the hash of that directory, so a build that finds no release for its own
+# hash falls back to compiling the prefixes from source.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PREBUILT_TAG: prebuilt-deps-${{ hashFiles('dependencies/**') }}
+  PREBUILT_ASSET: dependencies-ios-device-arm64.tar.gz
+
+jobs:
+  publish:
+    runs-on: xcode-27
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          echo "Installed Xcodes:"
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE" ]; then
+            XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          fi
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+
+      - name: Install build tools
+        run: |
+          brew install cmake ninja meson pkg-config autoconf automake libtool bison flex
+          python3 -m pip install --break-system-packages mako packaging pyyaml
+
+      - name: Prepare and build iOS network dependencies
+        run: |
+          ./dependencies/prepare.sh --product ios-network
+          ./dependencies/build-ios-network.sh --platform ios
+
+      - name: Prepare and build Apple GPU dependencies (iOS)
+        run: |
+          ./dependencies/prepare.sh --product apple-gpu-vulkan-experiment
+          ./dependencies/build-apple-gpu.sh --platform ios
+
+      # Only the two published prefixes are packed. The sources, the build trees
+      # and the tool venv stay on the runner: a consumer needs the prefixes and
+      # nothing else, and the verifiers read the manifest and the platform
+      # receipts from the checked-out repository.
+      - name: Pack the prefixes
+        run: |
+          set -euo pipefail
+          mkdir -p .build/dl
+          tar -czf ".build/dl/${PREBUILT_ASSET}" -C .build/dependencies \
+            ios-device-arm64/network \
+            apple-gpu-vulkan-experiment/ios-device-arm64
+          shasum -a 256 ".build/dl/${PREBUILT_ASSET}" | tee .build/dl/prebuilt.sha256
+          ls -l ".build/dl/${PREBUILT_ASSET}"
+
+      - name: Upload the prefixes as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-dependency-prefixes
+          path: .build/dl/dependencies-ios-device-arm64.tar.gz
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NOTES="The verified iOS device dependency prefixes, packed as they sit under .build/dependencies: ios-device-arm64/network and apple-gpu-vulkan-experiment/ios-device-arm64. build-andarium-ipa.yml downloads this asset and runs both verifiers instead of compiling them; the tag is the hash of dependencies/, so a build whose dependencies/ differs finds no release here and compiles them itself."
+          if gh release view "$PREBUILT_TAG" >/dev/null 2>&1; then
+            gh release upload "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" --clobber
+          else
+            gh release create "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" \
+              --title "Prebuilt iOS dependency prefixes" \
+              --notes "$NOTES"
+          fi
+          echo "Published $PREBUILT_TAG"

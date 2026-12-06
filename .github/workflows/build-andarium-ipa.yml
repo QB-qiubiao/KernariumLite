@@ -12,11 +12,17 @@ permissions:
   contents: write
 
 env:
-  # What the two caches are keyed on. The dependency and runtime caches hold
-  # what the build makes from sources that rarely change, so a run that only
-  # touches Andarium's Swift never rebuilds them.
-  DEPENDENCY_KEY: v1-${{ runner.os }}-xcode27
+  # The Android runtime cache holds what the build makes from sources that
+  # rarely change, so a run that only touches Andarium's Swift never rebuilds
+  # it. The dependency prefixes are not cached at all: they are published as a
+  # release asset by publish-prebuilt-dependencies.yml and downloaded here, so
+  # no run compiles them.
   RUNTIME_KEY: v1-${{ runner.os }}-xcode27-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'kernel/**', 'darwin/**', 'GuestHost/**', 'dependencies/**', 'scripts/**') }}
+  # The release the prebuilt prefixes are published under, and the asset in it.
+  # The tag is the hash of dependencies/, which is what the prefixes are built
+  # from: the same expression publish-prebuilt-dependencies.yml uses.
+  PREBUILT_TAG: prebuilt-deps-${{ hashFiles('dependencies/**') }}
+  PREBUILT_ASSET: dependencies-ios-device-arm64.tar.gz
   # The accepted Android artifacts, taken from the upstream release that the
   # repository's own descriptors select:
   # kernel/mainline-6.18/artifacts/accepted-android-4k.env names the kernel
@@ -57,22 +63,6 @@ jobs:
           brew install cmake ninja meson pkg-config autoconf automake libtool bison flex
           python3 -m pip install --break-system-packages mako packaging pyyaml
 
-      # The Apple GPU dependencies are the longest step of the build (about six
-      # and a half minutes) and none of it depends on Andarium's own sources.
-      # They are kept between runs and only rebuilt when the key is new.
-      - name: Restore the dependency cache
-        id: dependency-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build/dependencies
-            .build/dependency-cache
-            .build/dependency-build
-            .build/gpu-tools-venv
-          key: ${{ env.DEPENDENCY_KEY }}-${{ hashFiles('dependencies/**') }}
-          restore-keys: |
-            ${{ env.DEPENDENCY_KEY }}-
-
       # The Android runtime is 339 targets, about three and a half minutes. It
       # is rebuilt when anything it is made from changes, and not otherwise.
       # No restore-keys: a partial match would bring back an object tree built
@@ -106,17 +96,70 @@ jobs:
             --source "$PWD/.build/dl/release/${ANDROID_RELEASE}" \
             --aot-artifact "$PWD/.build/dl/aot/${ANDROID_RELEASE}-aot"
 
+      # The Apple GPU and iOS network prefixes are the longest part of a build
+      # (about six and a half minutes of C++) and none of it depends on
+      # Andarium's own sources, so they are published once as a release asset
+      # and downloaded here. The verifiers read the manifest, the platform
+      # receipts and the patch series from this checkout, so a downloaded
+      # prefix is checked against the same rules a locally built one is.
+      - name: Look for the prebuilt dependency prefixes
+        id: prebuilt
+        run: |
+          set -euo pipefail
+          URL="https://github.com/QB-qiubiao/KernariumLite/releases/download/${PREBUILT_TAG}/${PREBUILT_ASSET}"
+          echo "$URL"
+          if curl -fsIL --retry 2 --retry-delay 3 "$URL" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No prebuilt prefixes at ${PREBUILT_TAG}; this run compiles them. Run the 'Publish the prebuilt dependency prefixes' workflow to shorten the next ones."
+          fi
+
+      - name: Download and verify the prebuilt dependency prefixes
+        if: steps.prebuilt.outputs.found == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .build/dl .build/dependencies
+          curl -fL --retry 3 --retry-delay 5 -o ".build/dl/${PREBUILT_ASSET}" \
+            "https://github.com/QB-qiubiao/KernariumLite/releases/download/${PREBUILT_TAG}/${PREBUILT_ASSET}"
+          tar -xzf ".build/dl/${PREBUILT_ASSET}" -C .build/dependencies
+          ./dependencies/build-ios-network.sh --platform ios --verify-only
+          ./dependencies/build-apple-gpu.sh --platform ios --verify-only
+
       - name: Prepare and build iOS network dependencies
-        if: steps.dependency-cache.outputs.cache-hit != 'true'
+        if: steps.prebuilt.outputs.found != 'true'
         run: |
           ./dependencies/prepare.sh --product ios-network
           ./dependencies/build-ios-network.sh --platform ios
 
       - name: Prepare and build Apple GPU dependencies (iOS)
-        if: steps.dependency-cache.outputs.cache-hit != 'true'
+        if: steps.prebuilt.outputs.found != 'true'
         run: |
           ./dependencies/prepare.sh --product apple-gpu-vulkan-experiment
           ./dependencies/build-apple-gpu.sh --platform ios
+
+      # A run that had to compile the prefixes publishes them, so the next run
+      # downloads instead. Nothing has to be run by hand for the shortening to
+      # take effect: the first build pays for it and every later one does not.
+      - name: Publish the prefixes this run built
+        if: steps.prebuilt.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p .build/dl
+          tar -czf ".build/dl/${PREBUILT_ASSET}" -C .build/dependencies \
+            ios-device-arm64/network \
+            apple-gpu-vulkan-experiment/ios-device-arm64
+          NOTES="The verified iOS device dependency prefixes, packed as they sit under .build/dependencies: ios-device-arm64/network and apple-gpu-vulkan-experiment/ios-device-arm64. build-andarium-ipa.yml downloads this asset and runs both verifiers instead of compiling them; the tag is the hash of dependencies/, so a build whose dependencies/ differs finds no release here and compiles them itself."
+          if gh release view "$PREBUILT_TAG" >/dev/null 2>&1; then
+            gh release upload "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" --clobber
+          else
+            gh release create "$PREBUILT_TAG" ".build/dl/${PREBUILT_ASSET}" \
+              --title "Prebuilt iOS dependency prefixes" \
+              --notes "$NOTES"
+          fi
+          echo "Published $PREBUILT_TAG"
 
       - name: Build the Android runtime
         if: steps.runtime-cache.outputs.cache-hit != 'true'

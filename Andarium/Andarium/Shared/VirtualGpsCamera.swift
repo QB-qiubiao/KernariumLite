@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import AndariumCore
+import Foundation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -40,6 +41,18 @@ final class VirtualLocationStore {
 
     @ObservationIgnored var onUpdate: (@MainActor () -> Void)?
 
+    /// What the two coordinate fields in Settings hold. The text lives here and
+    /// not in the view: the settings list is read again every time the
+    /// statistics refresh, and a view's own state is returned to the start by
+    /// that read -- which put the old coordinate back into the fields while a
+    /// new one was being typed. The store outlives every rebuild of the list.
+    var draftLatitude: String
+
+    var draftLongitude: String
+
+    /// Why the last press of 应用坐标 did nothing, until a press that works.
+    var problem: String? = nil
+
     private init() {
         let defaults = UserDefaults.standard
         self.isEnabled = defaults.bool(forKey: Keys.enabled)
@@ -51,13 +64,60 @@ final class VirtualLocationStore {
             self.latitude = 39.9087
             self.longitude = 116.3975
         }
+        self.draftLatitude = Self.format(self.latitude)
+        self.draftLongitude = Self.format(self.longitude)
+    }
+
+    static func format(_ value: Double) -> String {
+        String(format: "%.6f", value)
+    }
+
+    /// The number a field holds, or nil when it holds none. The decimal pad
+    /// types digits and one dot, but a pasted coordinate can carry a comma or a
+    /// space, and a Chinese keyboard can give full-width digits and a full-width
+    /// dot; `Double` reads none of those.
+    static func coordinate(from text: String) -> Double? {
+        let folded = (text as NSString)
+            .applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        let cleaned = folded
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "，", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+        return Double(cleaned)
     }
 
     func setWgs84Coordinate(latitude: Double, longitude: Double) {
         self.latitude = latitude
         self.longitude = longitude
         self.isEnabled = true
+        // Written here as well as by the observers: the observers belong to the
+        // storage the macro generates, so one call is not by itself proof that
+        // the value reached the defaults rather than only this object.
+        let defaults = UserDefaults.standard
+        defaults.set(latitude, forKey: Keys.latitude)
+        defaults.set(longitude, forKey: Keys.longitude)
+        defaults.set(true, forKey: Keys.enabled)
+        draftLatitude = Self.format(latitude)
+        draftLongitude = Self.format(longitude)
         onUpdate?()
+    }
+
+    /// The fields' text becomes the coordinate. It says why when it cannot.
+    func applyDraft() {
+        guard let lat = Self.coordinate(from: draftLatitude),
+              let lon = Self.coordinate(from: draftLongitude)
+        else {
+            problem = "坐标格式不对：纬度填 -90 到 90 的数字，经度填 -180 到 180 的数字。"
+            return
+        }
+        guard lat >= -90, lat <= 90, lon >= -180, lon <= 180 else {
+            problem = "坐标超出范围：纬度 -90 到 90，经度 -180 到 180。"
+            return
+        }
+        problem = nil
+        setWgs84Coordinate(latitude: lat, longitude: lon)
     }
 
     /// The fix the chosen coordinate makes, or nil when the coordinate is not a
@@ -258,8 +318,6 @@ struct VirtualGpsCameraSection: View {
     @State private var locationStore = VirtualLocationStore.shared
     @State private var cameraStore = VirtualCameraStore.shared
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var latText: String = ""
-    @State private var lonText: String = ""
 
     var body: some View {
         Section {
@@ -270,20 +328,31 @@ struct VirtualGpsCameraSection: View {
             // The coordinate is written here, in the list itself. A sheet for it
             // closed itself the moment it opened: the list this section sits in
             // reads itself again every minute for the stats, and that read
-            // rebuilt the section and returned its state to the start.
+            // rebuilt the section and returned its state to the start. The text
+            // the fields hold lives in the store for the same reason, so it
+            // survives that rebuild too.
             HStack {
                 Text("纬度")
-                TextField("39.908700", text: $latText)
+                TextField("39.908700", text: $locationStore.draftLatitude)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
             }
             HStack {
                 Text("经度")
-                TextField("116.397500", text: $lonText)
+                TextField("116.397500", text: $locationStore.draftLongitude)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
             }
-            Button("应用坐标") { self.apply() }
+            Button("应用坐标") { locationStore.applyDraft() }
+
+            HStack {
+                Text("当前生效坐标")
+                Spacer()
+                Text("\(VirtualLocationStore.format(locationStore.latitude)), \(VirtualLocationStore.format(locationStore.longitude))")
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
 
             Toggle(isOn: $cameraStore.isEnabled) {
                 Label("虚拟相机（相册图片）", systemImage: "photo.on.rectangle")
@@ -321,9 +390,13 @@ struct VirtualGpsCameraSection: View {
         } header: {
             Text("虚拟定位与虚拟相机")
         } footer: {
-            Text("填入 WGS-84 坐标后点「应用坐标」，Android 客户机即接收该位置。开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
+            if let problem = locationStore.problem {
+                Text(problem)
+                    .foregroundStyle(.red)
+            } else {
+                Text("填入 WGS-84 坐标后点「应用坐标」，Android 客户机即接收该位置。开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
+            }
         }
-        .onAppear { self.fill() }
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {
@@ -332,21 +405,5 @@ struct VirtualGpsCameraSection: View {
                 }
             }
         }
-    }
-
-    private func format(_ value: Double) -> String {
-        String(format: "%.6f", value)
-    }
-
-    private func fill() {
-        latText = format(locationStore.latitude)
-        lonText = format(locationStore.longitude)
-    }
-
-    private func apply() {
-        guard let lat = Double(latText), let lon = Double(lonText),
-              lat >= -90, lat <= 90, lon >= -180, lon <= 180
-        else { return }
-        locationStore.setWgs84Coordinate(latitude: lat, longitude: lon)
     }
 }
