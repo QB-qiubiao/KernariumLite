@@ -164,7 +164,7 @@ jobs:
           set -euo pipefail
           SIZE=$(wc -c < "$RELEASE_ASSET" | tr -d ' ')
           DATE=$(date -u +%Y-%m-%d)
-          DOWNLOAD_URL="https://github.com/qb888888888/KernariumGPS/releases/download/${RELEASE_TAG}/${RELEASE_ASSET}"
+          DOWNLOAD_URL="https://github.com/QB-qiubiao/KernariumLite/releases/download/${RELEASE_TAG}/${RELEASE_ASSET}"
           jq --arg version "$APP_VERSION" --arg build "$APP_BUILD" --arg date "$DATE" \
              --arg url "$DOWNLOAD_URL" --argjson size "$SIZE" \
              '.apps[0].versions = ([{

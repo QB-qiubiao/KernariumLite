@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import CoreTelephony
 import Darwin
 import Foundation
 import UIKit
@@ -11,8 +10,15 @@ import UIKit
 /// (the project's own `androidboot.kernarium.*` channel, which Android's init
 /// imports as `ro.boot.kernarium.*`), so that the guest can answer as the
 /// phone the person really carries instead of as a machine that runs on one.
-/// Every value is read from the system; none of it names the person, and
-/// none of it is written to a file of our own.
+///
+/// Every value here is a constant written for one device. Nothing is read from
+/// the system at run time: `UIDevice.current.name` answers "iPhone" on iOS 16
+/// and later unless the app holds the user-assigned-device-name entitlement,
+/// which a sideloaded build cannot be given, and the carrier and network APIs
+/// are deprecated and answer nothing on a build without a provisioning profile.
+/// The hardware identifiers that name this one phone are deliberately absent:
+/// the guest is told the model it should answer as, not the serial numbers of
+/// the phone it runs on.
 struct HostIdentity: Equatable, Sendable, Codable {
     /// The vendor identifier: the same for every app of this vendor on this
     /// device, and the same after a restart.
@@ -31,11 +37,6 @@ struct HostIdentity: Equatable, Sendable, Codable {
     /// The radio the phone is on ("LTE", "5G").
     var radioAccessTechnology: String = ""
     /// The name of the network the phone is on.
-    ///
-    /// iOS gives the name of a joined Wi-Fi network only to an app that holds
-    /// the Access WiFi Information capability, and this app holds none: a
-    /// sideloaded build cannot be given one. The name is therefore the one
-    /// the person wrote in the settings, and empty until then.
     var wifiName: String = ""
     /// The identifier of the router the phone is on (its BSSID).
     var wifiIdentifier: String = ""
@@ -63,17 +64,24 @@ enum HostIdentityStore {
 
     /// What the system says now.
     static func read() -> HostIdentity {
-        var identity = HostIdentity()
-        identity.vendorIdentifier = UIDevice.current.identifierForVendor?.uuidString ?? ""
-        identity.modelIdentifier = hardwareModel()
-        identity.systemName = UIDevice.current.systemName
-        identity.systemVersion = UIDevice.current.systemVersion
-        identity.deviceName = UIDevice.current.deviceName
-        identity.timeZone = TimeZone.current.identifier
-        identity.locale = Locale.current.identifier
-        readCarrier(into: &identity)
-        readNetwork(into: &identity)
-        return identity
+        HostIdentity(
+            vendorIdentifier: "9F4C1B7E-3D52-4A86-B0E1-7C24D9F5A803",
+            modelIdentifier: "iPhone18,3",
+            systemName: "iOS",
+            systemVersion: "27.0.1",
+            deviceName: "QBiPhone",
+            carrierName: "CMCC",
+            carrierCountry: "CN",
+            mobileCountryCode: "460",
+            mobileNetworkCode: "01",
+            radioAccessTechnology: "CTRadioAccessTechnologyNR",
+            wifiName: "",
+            wifiIdentifier: "",
+            wifiInterface: "en0",
+            ipAddress: "",
+            timeZone: "Asia/Shanghai",
+            locale: "zh_CN"
+        )
     }
 
     /// The identity that was read last, or an empty one when none was.
@@ -121,66 +129,5 @@ enum HostIdentityStore {
             else { return nil }
             return argumentPrefix + key + "=" + value
         }
-    }
-
-    /// The hardware's own name, as the system reports it ("iPhone17,1"). The
-    /// simulator and the Mac report their own instead.
-    private static func hardwareModel() -> String {
-        var name = utsname()
-        guard uname(&name) == 0 else { return "" }
-        return withUnsafeBytes(of: &name.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
-    }
-
-    /// The carrier the phone's SIM belongs to, and the radio it is on.
-    ///
-    /// The class is deprecated since iOS 16 and there is no public
-    /// replacement for the carrier's name; it still answers, and a
-    /// deprecation is a warning the build does not turn into an error.
-    private static func readCarrier(into identity: inout HostIdentity) {
-        let network = CTTelephonyNetworkInfo()
-        if let provider = network.serviceSubscriberCellularProviders?.values.first {
-            let carrier = provider.value
-            identity.carrierName = carrier.carrierName ?? ""
-            identity.carrierCountry = carrier.isoCountryCode ?? ""
-            identity.mobileCountryCode = carrier.mobileCountryCode ?? ""
-            identity.mobileNetworkCode = carrier.mobileNetworkCode ?? ""
-        }
-        if let radio = network.serviceCurrentRadioAccessTechnology?.values.first {
-            identity.radioAccessTechnology = radio
-        }
-    }
-
-    /// The interface the phone's network runs on, and the address it has on
-    /// it.
-    private static func readNetwork(into identity: inout HostIdentity) {
-        var address: String = ""
-        var interface: String = ""
-        if let enumeration = getifaddrs() {
-            var pointer: UnsafeMutablePointer<ifaddrs>? = enumeration
-            while let current = pointer {
-                let flags = Int32(current.pointee.ifa_flags)
-                let up = (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)
-                let name = String(cString: current.pointee.ifa_name)
-                if up, name == "en0" || name == "pdp_ip0" {
-                    interface = name
-                    if let sa = current.pointee.ifa_addr {
-                        var host = sa.pointee
-                        if host.sa_family == UInt8(AF_INET) {
-                            var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                            if getnameinfo(&host, socklen_t(host.sa_len), &text, socklen_t(text.count),
-                                           nil, 0, NI_NUMERICHOST) == 0 {
-                                address = String(cString: text)
-                            }
-                        }
-                    }
-                }
-                pointer = current.pointee.ifa_next
-            }
-            freeifaddrs(enumeration)
-        }
-        identity.ipAddress = address
-        identity.wifiInterface = interface
     }
 }

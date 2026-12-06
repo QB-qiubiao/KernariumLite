@@ -1,11 +1,11 @@
 {
   "name": "Kernarium",
   "identifier": "com.imxieyi.kernarium.source",
-  "sourceURL": "https://raw.githubusercontent.com/qb888888888/KernariumGPS/main/sideload/source.json",
+  "sourceURL": "https://raw.githubusercontent.com/QB-qiubiao/KernariumLite/main/sideload/source.json",
   "subtitle": "Apps built on the Kernarium runtime",
   "description": "Apps built on the Kernarium runtime, which runs a real Linux kernel natively on iPhone and iPad.",
-  "iconURL": "https://raw.githubusercontent.com/qb888888888/KernariumGPS/main/sideload/andarium.png",
-  "website": "https://github.com/qb888888888/KernariumGPS",
+  "iconURL": "https://raw.githubusercontent.com/QB-qiubiao/KernariumLite/main/sideload/andarium.png",
+  "website": "https://github.com/QB-qiubiao/KernariumLite",
   "apps": [
     {
       "name": "Andarium",
@@ -13,31 +13,13 @@
       "developerName": "imxieyi",
       "subtitle": "Android on iPhone and iPad",
       "localizedDescription": "Andarium runs the Android system on iPhone and iPad. It is built on the Kernarium runtime, which runs a real Linux kernel natively and emulates only the code of the apps, with graphics drawn through Metal.\n\nIt needs iOS 26 or later. With a free Apple ID, Android gets less memory. JIT is optional and experimental.",
-      "iconURL": "https://raw.githubusercontent.com/qb888888888/KernariumGPS/main/sideload/andarium.png",
-      "versions": [
-        {
-          "version": "1.2",
-          "buildVersion": "20",
-          "date": "2026-12-06",
-          "localizedDescription": "Andarium built from KernariumGPS, with virtual location (a chosen coordinate on the Baidu map, corrected to WGS-84 for the guest) and a virtual camera (a picture from the album served to the guest camera).",
-          "downloadURL": "https://github.com/qb888888888/KernariumGPS/releases/download/andarium-gps-1.2-20/Andarium-1.2-20.ipa",
-          "size": 1270471537,
-          "minOSVersion": "26.0"
-        }
-      ]
+      "iconURL": "https://raw.githubusercontent.com/QB-qiubiao/KernariumLite/main/sideload/andarium.png",
+      "versions": []
     }
   ],
   "news": [],
   "kernariumUpdates": {
     "format": 1,
-    "apps": {
-      "com.imxieyi.andarium": {
-        "versions": {
-          "20": {
-            "notesURL": "https://github.com/qb888888888/KernariumGPS/releases/tag/andarium-gps-1.2-20"
-          }
-        }
-      }
-    }
+    "apps": {}
   }
 }

@@ -1,93 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import AndariumCore
-import CoreLocation
-import MapKit
 import PhotosUI
 import SwiftUI
 import UIKit
-
-// MARK: - Coordinate Conversion (BD-09 <-> GCJ-02 <-> WGS-84)
-
-enum CoordinateTransform {
-    private static let xPi = Double.pi * 3000.0 / 180.0
-    private static let a = 6378245.0
-    private static let ee = 0.00669342162296594323
-
-    /// Converts Baidu BD-09 coordinates to GCJ-02 (Mars coordinates).
-    static func bd09ToGcj02(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        let x = longitude - 0.0065
-        let y = latitude - 0.006
-        let z = sqrt(x * x + y * y) - 0.00002 * sin(y * xPi)
-        let theta = atan2(y, x) - 0.000003 * cos(x * xPi)
-        let gcjLon = z * cos(theta)
-        let gcjLat = z * sin(theta)
-        return (gcjLat, gcjLon)
-    }
-
-    /// Converts GCJ-02 coordinates to standard WGS-84 coordinates (used by Linux /dev/gnssN & Android GNSS).
-    static func gcj02ToWgs84(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        if outOfChina(latitude: latitude, longitude: longitude) {
-            return (latitude, longitude)
-        }
-        let d = delta(latitude: latitude, longitude: longitude)
-        return (latitude - d.latitude, longitude - d.longitude)
-    }
-
-    /// Converts Baidu BD-09 directly to WGS-84.
-    static func bd09ToWgs84(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        let gcj = bd09ToGcj02(latitude: latitude, longitude: longitude)
-        return gcj02ToWgs84(latitude: gcj.latitude, longitude: gcj.longitude)
-    }
-
-    /// Converts WGS-84 to Baidu BD-09 for displaying on Baidu Map.
-    static func wgs84ToBd09(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        let gcj = wgs84ToGcj02(latitude: latitude, longitude: longitude)
-        let z = sqrt(gcj.longitude * gcj.longitude + gcj.latitude * gcj.latitude) + 0.00002 * sin(gcj.latitude * xPi)
-        let theta = atan2(gcj.latitude, gcj.longitude) + 0.000003 * cos(gcj.longitude * xPi)
-        return (z * sin(theta) + 0.006, z * cos(theta) + 0.0065)
-    }
-
-    static func wgs84ToGcj02(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        if outOfChina(latitude: latitude, longitude: longitude) {
-            return (latitude, longitude)
-        }
-        let d = delta(latitude: latitude, longitude: longitude)
-        return (latitude + d.latitude, longitude + d.longitude)
-    }
-
-    private static func outOfChina(latitude: Double, longitude: Double) -> Bool {
-        longitude < 72.004 || longitude > 137.8347 || latitude < 0.8293 || latitude > 55.8271
-    }
-
-    private static func delta(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        var dLat = transformLat(x: longitude - 105.0, y: latitude - 35.0)
-        var dLon = transformLon(x: longitude - 105.0, y: latitude - 35.0)
-        let radLat = latitude / 180.0 * Double.pi
-        var magic = sin(radLat)
-        magic = 1 - ee * magic * magic
-        let sqrtMagic = sqrt(magic)
-        dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Double.pi)
-        dLon = (dLon * 180.0) / (a / sqrtMagic * cos(radLat) * Double.pi)
-        return (dLat, dLon)
-    }
-
-    private static func transformLat(x: Double, y: Double) -> Double {
-        var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
-        ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
-        ret += (20.0 * sin(y * Double.pi) + 40.0 * sin(y / 3.0 * Double.pi)) * 2.0 / 3.0
-        ret += (160.0 * sin(y / 12.0 * Double.pi) + 320 * sin(y * Double.pi / 30.0)) * 2.0 / 3.0
-        return ret
-    }
-
-    private static func transformLon(x: Double, y: Double) -> Double {
-        var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
-        ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
-        ret += (20.0 * sin(x * Double.pi) + 40.0 * sin(x / 3.0 * Double.pi)) * 2.0 / 3.0
-        ret += (150.0 * sin(x / 12.0 * Double.pi) + 300.0 * sin(x / 30.0 * Double.pi)) * 2.0 / 3.0
-        return ret
-    }
-}
 
 // MARK: - Virtual Location Store
 
@@ -336,124 +252,36 @@ final class VirtualCameraStore {
     }
 }
 
-// MARK: - Location Map Picker (MapKit + Coordinate Input)
+// MARK: - Location Picker (coordinate input only)
 
-/// The map the place is picked on. It is MapKit and not a web view: this app
-/// runs a whole Android machine at the same time, and a web view (with the
-/// process that draws it) is enough for the system to kill the app.
-struct LocationMapView: UIViewRepresentable {
-    /// Where the map looks, in WGS-84.
-    @Binding var center: CLLocationCoordinate2D
-    /// The map was tapped: the place, in WGS-84.
-    let onPick: @MainActor (CLLocationCoordinate2D) -> Void
-
-    private static let span = 1500.0
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPick: onPick)
-    }
-
-    func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView(frame: .zero)
-        map.delegate = context.coordinator
-        map.pointOfInterestFilter = .excludingAll
-        map.showsCompass = false
-        map.showsScale = false
-        map.isRotateEnabled = false
-        map.isPitchEnabled = false
-        map.setRegion(region(for: center), animated: false)
-        return map
-    }
-
-    func updateUIView(_ map: MKMapView, context: Context) {
-        let wanted = region(for: center)
-        let deltaLat = abs(map.region.center.latitude - wanted.center.latitude)
-        let deltaLon = abs(map.region.center.longitude - wanted.center.longitude)
-        if deltaLat > 0.0002 || deltaLon > 0.0002 {
-            map.setRegion(wanted, animated: true)
-        }
-    }
-
-    /// The map of the mainland gives GCJ-02 and what is kept is WGS-84: the
-    /// two are changed into one another.
-    private func region(for coordinate: CLLocationCoordinate2D) -> MKCoordinateRegion {
-        let shown = CoordinateTransform.wgs84ToGcj02(
-            latitude: coordinate.latitude, longitude: coordinate.longitude)
-        return MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: shown.latitude, longitude: shown.longitude),
-            latitudinalMeters: Self.span, longitudinalMeters: Self.span)
-    }
-
-    final class Coordinator: NSObject, MKMapViewDelegate {
-        let onPick: @MainActor (CLLocationCoordinate2D) -> Void
-
-        init(onPick: @escaping @MainActor (CLLocationCoordinate2D) -> Void) {
-            self.onPick = onPick
-        }
-
-        func mapView(_ mapView: MKMapView, didTapAt point: CLLocationCoordinate2D) {
-            let wgs = CoordinateTransform.gcj02ToWgs84(latitude: point.latitude, longitude: point.longitude)
-            let picked = CLLocationCoordinate2D(latitude: wgs.latitude, longitude: wgs.longitude)
-            Task { @MainActor in
-                onPick(picked)
-            }
-        }
-    }
-}
-
+/// The place is typed in, not picked on a map. A map would need MapKit's own
+/// rendering process while a whole Android machine runs beside it, which is
+/// what the system kills the app for; the coordinate is all this needs.
 struct LocationPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = VirtualLocationStore.shared
     @State private var latText: String = ""
     @State private var lonText: String = ""
-    @State private var bdLatText: String = ""
-    @State private var bdLonText: String = ""
-    @State private var center = CLLocationCoordinate2D(latitude: 39.9087, longitude: 116.3975)
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                LocationMapView(center: $center) { picked in
-                    self.latText = self.format(picked.latitude)
-                    self.lonText = self.format(picked.longitude)
-                    self.center = picked
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                Form {
-                    Section("WGS-84 — 实际使用的坐标") {
-                        HStack {
-                            Text("纬度")
-                            TextField("39.908700", text: $latText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        HStack {
-                            Text("经度")
-                            TextField("116.397500", text: $lonText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                        }
+            Form {
+                Section("WGS-84 坐标") {
+                    HStack {
+                        Text("纬度")
+                        TextField("39.908700", text: $latText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
                     }
-                    Section("百度坐标 (BD-09) — 换算成 WGS-84") {
-                        HStack {
-                            Text("纬度")
-                            TextField("39.915000", text: $bdLatText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        HStack {
-                            Text("经度")
-                            TextField("116.404000", text: $bdLonText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        Button("换算成 WGS-84 并填入") { self.convertBaidu() }
+                    HStack {
+                        Text("经度")
+                        TextField("116.397500", text: $lonText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
                     }
                 }
-                .frame(height: 280)
             }
-            .navigationTitle("虚拟定位选点")
+            .navigationTitle("虚拟定位")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -464,8 +292,6 @@ struct LocationPickerSheet: View {
                 }
             }
             .onAppear { self.fill() }
-            .onChange(of: latText) { _, _ in self.moveMapToText() }
-            .onChange(of: lonText) { _, _ in self.moveMapToText() }
         }
     }
 
@@ -476,29 +302,12 @@ struct LocationPickerSheet: View {
     private func fill() {
         latText = format(store.latitude)
         lonText = format(store.longitude)
-        let bd = CoordinateTransform.wgs84ToBd09(latitude: store.latitude, longitude: store.longitude)
-        bdLatText = format(bd.latitude)
-        bdLonText = format(bd.longitude)
-        center = CLLocationCoordinate2D(latitude: store.latitude, longitude: store.longitude)
-    }
-
-    /// The coordinate was written by hand: the map follows it.
-    private func moveMapToText() {
-        guard let lat = Double(latText), let lon = Double(lonText) else { return }
-        center = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-    }
-
-    /// A coordinate copied from Baidu, changed into WGS-84 and filled in.
-    private func convertBaidu() {
-        guard let lat = Double(bdLatText), let lon = Double(bdLonText) else { return }
-        let wgs = CoordinateTransform.bd09ToWgs84(latitude: lat, longitude: lon)
-        latText = format(wgs.latitude)
-        lonText = format(wgs.longitude)
-        center = CLLocationCoordinate2D(latitude: wgs.latitude, longitude: wgs.longitude)
     }
 
     private func apply() {
-        guard let lat = Double(latText), let lon = Double(lonText) else {
+        guard let lat = Double(latText), let lon = Double(lonText),
+              lat >= -90, lat <= 90, lon >= -180, lon <= 180
+        else {
             dismiss()
             return
         }
@@ -525,7 +334,7 @@ struct VirtualGpsCameraSection: View {
                 showingMapPicker = true
             } label: {
                 HStack {
-                    Text("设置模拟坐标（地图选点）")
+                    Text("设置模拟坐标")
                     Spacer()
                     Text(String(format: "%.4f, %.4f", locationStore.latitude, locationStore.longitude))
                         .font(.footnote)
@@ -569,7 +378,7 @@ struct VirtualGpsCameraSection: View {
         } header: {
             Text("虚拟定位与虚拟相机")
         } footer: {
-            Text("开启虚拟定位后，Android 客户机（含微信）将直接接收纠偏后的模拟坐标；开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
+            Text("开启虚拟定位后，Android 客户机将直接接收填入的 WGS-84 坐标；开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
         }
         .sheet(isPresented: $showingMapPicker) {
             LocationPickerSheet()
