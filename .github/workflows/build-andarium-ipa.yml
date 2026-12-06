@@ -217,4 +217,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add sideload/source.json
           git commit -m "[skip ci] sideload: publish build ${APP_BUILD} of ${APP_VERSION}"
+          # A run takes twenty minutes, and main often moves while it builds.
+          # Rebasing puts this commit on top of whatever landed in the meantime,
+          # where a plain push would be refused.
+          git pull --rebase origin main
           git push origin HEAD:main
