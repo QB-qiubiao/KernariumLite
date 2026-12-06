@@ -252,77 +252,14 @@ final class VirtualCameraStore {
     }
 }
 
-// MARK: - Location Picker (coordinate input only)
-
-/// The place is typed in, not picked on a map. A map would need MapKit's own
-/// rendering process while a whole Android machine runs beside it, which is
-/// what the system kills the app for; the coordinate is all this needs.
-struct LocationPickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var store = VirtualLocationStore.shared
-    @State private var latText: String = ""
-    @State private var lonText: String = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("WGS-84 坐标") {
-                    HStack {
-                        Text("纬度")
-                        TextField("39.908700", text: $latText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                    }
-                    HStack {
-                        Text("经度")
-                        TextField("116.397500", text: $lonText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-            }
-            .navigationTitle("虚拟定位")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("确定") { self.apply() }
-                }
-            }
-            .onAppear { self.fill() }
-        }
-    }
-
-    private func format(_ value: Double) -> String {
-        String(format: "%.6f", value)
-    }
-
-    private func fill() {
-        latText = format(store.latitude)
-        lonText = format(store.longitude)
-    }
-
-    private func apply() {
-        guard let lat = Double(latText), let lon = Double(lonText),
-              lat >= -90, lat <= 90, lon >= -180, lon <= 180
-        else {
-            dismiss()
-            return
-        }
-        store.setWgs84Coordinate(latitude: lat, longitude: lon)
-        dismiss()
-    }
-}
-
 // MARK: - Settings Section (Shared between Home & In-Session Settings)
 
 struct VirtualGpsCameraSection: View {
     @State private var locationStore = VirtualLocationStore.shared
     @State private var cameraStore = VirtualCameraStore.shared
-    @State private var showingMapPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var latText: String = ""
+    @State private var lonText: String = ""
 
     var body: some View {
         Section {
@@ -330,17 +267,23 @@ struct VirtualGpsCameraSection: View {
                 Label("虚拟定位 (GPS)", systemImage: "location.viewfinder")
             }
 
-            Button {
-                showingMapPicker = true
-            } label: {
-                HStack {
-                    Text("设置模拟坐标")
-                    Spacer()
-                    Text(String(format: "%.4f, %.4f", locationStore.latitude, locationStore.longitude))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            // The coordinate is written here, in the list itself. A sheet for it
+            // closed itself the moment it opened: the list this section sits in
+            // reads itself again every minute for the stats, and that read
+            // rebuilt the section and returned its state to the start.
+            HStack {
+                Text("纬度")
+                TextField("39.908700", text: $latText)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
             }
+            HStack {
+                Text("经度")
+                TextField("116.397500", text: $lonText)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+            }
+            Button("应用坐标") { self.apply() }
 
             Toggle(isOn: $cameraStore.isEnabled) {
                 Label("虚拟相机（相册图片）", systemImage: "photo.on.rectangle")
@@ -378,11 +321,9 @@ struct VirtualGpsCameraSection: View {
         } header: {
             Text("虚拟定位与虚拟相机")
         } footer: {
-            Text("开启虚拟定位后，Android 客户机将直接接收填入的 WGS-84 坐标；开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
+            Text("填入 WGS-84 坐标后点「应用坐标」，Android 客户机即接收该位置。开启虚拟相机并选择图片后，拍照与取景将输出所选照片（新开启相机或重启应用时生效）。照片可按顺时针 90° 旋转，用来对上真实相机出图的方向。")
         }
-        .sheet(isPresented: $showingMapPicker) {
-            LocationPickerSheet()
-        }
+        .onAppear { self.fill() }
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {
@@ -391,5 +332,21 @@ struct VirtualGpsCameraSection: View {
                 }
             }
         }
+    }
+
+    private func format(_ value: Double) -> String {
+        String(format: "%.6f", value)
+    }
+
+    private func fill() {
+        latText = format(locationStore.latitude)
+        lonText = format(locationStore.longitude)
+    }
+
+    private func apply() {
+        guard let lat = Double(latText), let lon = Double(lonText),
+              lat >= -90, lat <= 90, lon >= -180, lon <= 180
+        else { return }
+        locationStore.setWgs84Coordinate(latitude: lat, longitude: lon)
     }
 }
